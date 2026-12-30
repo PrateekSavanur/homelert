@@ -7,7 +7,7 @@ const password = process.env.DASHBOARD_PASSWORD || '';
 // Reachable without signing in: other services post webhooks and check health, and the
 // browser needs the login page and app icons.
 const PUBLIC_ROUTES = new Set(['/webhook/:source', '/health', '/login']);
-const PUBLIC_FILES = new Set(['/login.html', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png']);
+const PUBLIC_FILES = new Set(['/login.html', '/favicon.svg', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png']);
 
 function safeEqual(a, b) {
   const hash = value => createHash('sha256').update(String(value)).digest();
