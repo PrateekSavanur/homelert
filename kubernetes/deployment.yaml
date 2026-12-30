@@ -22,7 +22,7 @@ spec:
       serviceAccountName: homelert
       containers:
         - name: homelert
-          image: prateeksavanur/homelert:9be971741d471522fd65b667a00f0bc03de15603
+          image: prateeksavanur/homelert:113477fb9c2d0c0cd2cda9c240be8580125365a0
           ports:
             - containerPort: 3000
           env:
