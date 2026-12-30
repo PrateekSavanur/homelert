@@ -9,6 +9,7 @@ import serviceRoutes from './routes/services.js';
 import { registerAuth } from './auth.js';
 import { loadRules } from './rules/engine.js';
 import { startAllAgents } from './agents/index.js';
+import { startTelegramRetries } from './notifiers/telegram.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -45,6 +46,7 @@ const start = async () => {
 
     // Start polling agents
     startAllAgents();
+    startTelegramRetries();
 
     const port = parseInt(process.env.PORT || '3000', 10);
     await fastify.listen({ port, host: '0.0.0.0' });

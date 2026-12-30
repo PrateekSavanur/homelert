@@ -52,10 +52,39 @@ db.exec(`
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
   );
 
+  -- Services that are not ready right now
+  CREATE TABLE IF NOT EXISTS outages (
+    service TEXT PRIMARY KEY,
+    down_since INTEGER NOT NULL,
+    healthy_since INTEGER,
+    announced INTEGER NOT NULL DEFAULT 0
+  );
+
+  -- Logs kept from before a restart or during an outage
+  CREATE TABLE IF NOT EXISTS saved_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    namespace TEXT NOT NULL,
+    name TEXT NOT NULL,
+    pod TEXT NOT NULL,
+    container TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    first_time INTEGER NOT NULL,
+    last_time INTEGER NOT NULL,
+    lines TEXT NOT NULL,
+    saved_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_saved_logs_service ON saved_logs(namespace, name);
+
   CREATE INDEX IF NOT EXISTS idx_events_source ON events(source);
   CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp);
   CREATE INDEX IF NOT EXISTS idx_alerts_timestamp ON alerts(timestamp);
   CREATE INDEX IF NOT EXISTS idx_alerts_rule_source ON alerts(rule_name, source);
 `);
+
+// Databases created before alerts had a target
+if (!db.pragma('table_info(alerts)').some(column => column.name === 'target')) {
+  db.exec('ALTER TABLE alerts ADD COLUMN target TEXT');
+}
 
 export default db;

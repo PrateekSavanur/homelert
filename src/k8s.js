@@ -27,7 +27,7 @@ function getConnection() {
   return { server, token: kubeconfig.users?.[0]?.user?.token };
 }
 
-export async function k8sFetch(path, { method = 'GET', body, contentType = 'application/json', text = false } = {}) {
+export async function k8sFetch(path, { method = 'GET', body, contentType = 'application/json', raw = false, timeout = 10000 } = {}) {
   const { server, token } = getConnection();
   const headers = { 'Content-Type': contentType };
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -36,7 +36,7 @@ export async function k8sFetch(path, { method = 'GET', body, contentType = 'appl
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(10000)
+    signal: AbortSignal.timeout(timeout)
   });
 
   if (!res.ok) {
@@ -45,5 +45,5 @@ export async function k8sFetch(path, { method = 'GET', body, contentType = 'appl
     err.statusCode = res.status;
     throw err;
   }
-  return text ? res.text() : res.json();
+  return raw ? res : res.json();
 }

@@ -51,6 +51,15 @@ rules:
   - name: "Jellyfin import failed"
     condition: "source == 'tg-jellyfin-sync'"
 
+  # Any Deployment or StatefulSet that is not ready for SERVICE_DOWN_SECONDS, and its recovery
+  - name: "Service down"
+    condition: "source == 'service' AND state == 'down'"
+    severity: "critical"
+
+  - name: "Service recovered"
+    condition: "source == 'service' AND state == 'up'"
+    severity: "info"
+
 silences:
   - from: "02:00"
     to: "06:00"

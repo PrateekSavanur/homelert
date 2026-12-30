@@ -9,6 +9,7 @@ Self-hosted homelab notification center. Receives webhooks, polls infrastructure
 - **Rules engine** — YAML-configured rules with condition evaluation and deduplication windows
 - **Silence windows** — Suppress alerts during maintenance hours
 - **Telegram notifications** — Formatted alerts with severity emoji (❌ ⚠️ ℹ️)
+- **Service monitoring** — Alerts when any Deployment or StatefulSet has been down for 2 minutes, with the reason, and again when it recovers
 - **Service restarts and logs** — Restart any Kubernetes Deployment or StatefulSet, or read its latest logs, from the dashboard's Services tab
 - **Web dashboard** — Dark-theme UI with alert history, rules list, agent status, silence controls
 
@@ -53,6 +54,9 @@ Dashboard available at: `http://localhost:3000`
 | `DOCKER_SOCKET_PATH` | Docker socket path (default `/var/run/docker.sock`) | No |
 | `POLL_INTERVAL_SECONDS` | How often agents poll (default `60`) | No |
 | `UPTIME_URLS` | Comma-separated URLs to HTTP-ping | No |
+| `SERVICE_DOWN_SECONDS` | How long a service must be down before alerting (default `120`) | No |
+| `SERVICE_RECOVERED_SECONDS` | How long it must stay healthy to count as recovered (default `60`) | No |
+| `DASHBOARD_URL` | Link added to service alerts | No |
 | `RESTART_EXCLUDE_NAMESPACES` | Namespaces hidden from the Services tab (default `kube-system,metallb-system,cert-manager,traefik,argocd`) | No |
 | `PORT` | HTTP port (default `3000`) | No |
 | `DB_PATH` | SQLite file path (default `/data/homelert.db`) | No |
@@ -143,7 +147,7 @@ Available fields depend on source:
 | DELETE | `/api/silences/:id` | Remove silence |
 | GET | `/api/services` | Deployments and StatefulSets with their state |
 | POST | `/api/services/:kind/:namespace/:name/restart` | Rollout restart (`kind`: `deployments` or `statefulsets`; needs header `X-Homelert: 1`) |
-| GET | `/api/services/:kind/:namespace/:name/logs` | Last 200 log lines per container (`?previous=1` for the run before the last crash) |
+| GET | `/api/services/:kind/:namespace/:name/logs` | Last 200 log lines per container (`?previous=1` for the run before the last crash, `?from=&to=` for a period, `?search=` to filter) |
 | GET | `/api/stats` | Aggregate stats |
 | GET | `/health` | Health check |
 
@@ -155,6 +159,10 @@ The Services tab does the same as `kubectl rollout restart`. Anyone who can
 sign in can restart services and read their logs, which may contain sensitive data: keep it on the LAN/VPN.
 
 Each restart sends a Telegram message, even during a silence window.
+
+Logs are read from Kubernetes on demand, not collected. Kubernetes deletes them with the pod, so Homelert
+saves the last 1,000 lines of each container before a restart it performs and when it reports an outage
+(kept for 30 days). Other old logs are not available.
 
 `kubernetes/rbac.yaml` lets Homelert patch workloads, and `kubernetes/restart-policy.yaml` makes the API
 server reject any patch from it that changes more than pod template annotations (needs Kubernetes 1.30+).
@@ -188,6 +196,7 @@ homelert/
 ├── src/
 │   ├── server.js           # Fastify server entry point
 │   ├── k8s.js              # Kubernetes API client
+│   ├── workloads.js        # Service state, logs and saved logs
 │   ├── db/
 │   │   └── index.js        # SQLite schema + connection
 │   ├── routes/
@@ -198,7 +207,8 @@ homelert/
 │   ├── rules/
 │   │   └── engine.js       # Rule loading, evaluation, dedup
 │   ├── agents/
-│   │   └── index.js        # Proxmox, Docker, K8s, Uptime polling
+│   │   ├── index.js        # Proxmox, Docker, K8s, Uptime polling
+│   │   └── services.js     # Service outage detection
 │   └── notifiers/
 │       └── telegram.js     # Telegram Bot API sender
 ├── public/
@@ -233,6 +243,7 @@ Required repo secrets: `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`.
 
 ```bash
 npm install
+npm test
 cp .env.example .env
 # Edit .env
 node src/server.js

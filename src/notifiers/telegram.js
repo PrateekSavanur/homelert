@@ -8,13 +8,14 @@ const SEVERITY_EMOJI = {
 
 function formatMessage(alert) {
   const emoji = SEVERITY_EMOJI[alert.severity] || 'ℹ️';
-  const ts = new Date(alert.timestamp).toISOString().replace('T', ' ').slice(0, 19);
+  // Local time (TZ) as YYYY-MM-DD HH:MM:SS
+  const ts = new Date(alert.timestamp).toLocaleString('sv-SE');
 
   return [
     `${emoji} *[${(alert.severity || 'info').toUpperCase()}] ${escapeMarkdown(alert.title)}*`,
     ``,
     `📡 *Source:* \`${escapeMarkdown(alert.source)}\``,
-    `🕐 *Time:* \`${ts} UTC\``,
+    `🕐 *Time:* \`${ts}\``,
     alert.rule_name ? `📋 *Rule:* \`${escapeMarkdown(alert.rule_name)}\`` : null,
     ``,
     alert.body ? `${escapeMarkdown(alert.body)}` : null,
@@ -55,6 +56,10 @@ export async function sendTelegramAlert(alert) {
     const data = await res.json();
 
     if (!data.ok) {
+      // Telegram rejected the message itself, so sending it again would not help
+      if (alert.id && res.status === 400) {
+        db.prepare('UPDATE alerts SET notified = 2 WHERE id = ?').run(alert.id);
+      }
       throw new Error(`Telegram API error: ${data.description}`);
     }
 
@@ -67,4 +72,19 @@ export async function sendTelegramAlert(alert) {
   } catch (err) {
     console.error(`[telegram] Failed to send notification: ${err.message}`);
   }
+}
+
+// Alerts that could not be delivered, e.g. because the internet was down, are sent again
+export function startTelegramRetries() {
+  let running = false;
+  setInterval(async () => {
+    if (running) return;
+    running = true;
+    const now = Math.floor(Date.now() / 1000);
+    const pending = db.prepare(`
+      SELECT * FROM alerts WHERE notified = 0 AND created_at BETWEEN ? AND ? ORDER BY id LIMIT 10
+    `).all(now - 24 * 60 * 60, now - 60);
+    for (const alert of pending) await sendTelegramAlert(alert);
+    running = false;
+  }, 60000);
 }

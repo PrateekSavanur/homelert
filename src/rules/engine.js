@@ -33,12 +33,6 @@ export async function loadRules() {
 
     silences = parsed.silences || [];
 
-    // Also load DB silences
-    const dbSilences = db.prepare('SELECT * FROM silences WHERE active = 1').all();
-    for (const s of dbSilences) {
-      silences.push({ from: s.from_time, to: s.to_time, label: s.label });
-    }
-
     console.log(`[rules] Loaded ${rules.length} rule(s), ${silences.length} silence(s)`);
   } catch (err) {
     console.error(`[rules] Failed to load rules.yaml: ${err.message}`);
@@ -54,11 +48,11 @@ function parseWindowToMs(window) {
   return parseInt(num, 10) * multipliers[unit];
 }
 
-function isInSilenceWindow() {
+export function isInSilenceWindow() {
   const now = new Date();
   const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
-  // Also check DB silences
+  // Silences from the dashboard are read every time, so adding or removing one works at once
   const dbSilences = db.prepare('SELECT * FROM silences WHERE active = 1').all();
   const allSilences = [...silences, ...dbSilences.map(s => ({ from: s.from_time, to: s.to_time }))];
 
@@ -142,6 +136,13 @@ function parseAndEval(condition, ctx) {
   }
 }
 
+// What an alert is about: repeats are limited per target, so one failure never hides another
+export function alertTarget({ title, metadata: m = {} }) {
+  if (m.url) return m.url;
+  if (m.namespace && m.name) return `${m.namespace}/${m.name}`;
+  return m.container || m.node || m.repo || title;
+}
+
 export function evaluateRules(event) {
   if (rules.length === 0) return;
   if (isInSilenceWindow()) {
@@ -154,17 +155,19 @@ export function evaluateRules(event) {
     console.log(`[rules] Condition result:`, evaluateCondition(rule.condition, event));
     if (!evaluateCondition(rule.condition, event)) continue;
 
-    // Deduplication: don't fire same rule for same source within window
+    const target = alertTarget(event);
+
+    // Deduplication: don't fire same rule for same target within window
     if (rule.windowMs > 0) {
       const windowStart = Date.now() - rule.windowMs;
       const existing = db.prepare(`
         SELECT id FROM alerts
-        WHERE rule_name = ? AND source = ? AND timestamp > ?
+        WHERE rule_name = ? AND source = ? AND target = ? AND timestamp > ?
         LIMIT 1
-      `).get(rule.name, event.source, windowStart);
+      `).get(rule.name, event.source, target, windowStart);
 
       if (existing) {
-        console.log(`[rules] Rule "${rule.name}" deduplicated for source "${event.source}"`);
+        console.log(`[rules] Rule "${rule.name}" deduplicated for "${target}"`);
         continue;
       }
     }
@@ -181,11 +184,11 @@ export function evaluateRules(event) {
     };
 
     const result = db.prepare(`
-      INSERT INTO alerts (event_id, rule_name, severity, source, title, body, timestamp)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO alerts (event_id, rule_name, severity, source, title, body, timestamp, target)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       alert.event_id, alert.rule_name, alert.severity,
-      alert.source, alert.title, alert.body, alert.timestamp
+      alert.source, alert.title, alert.body, alert.timestamp, target
     );
 
     console.log(`[rules] Alert fired: ${rule.name} (${alert.severity}) for ${event.source}`);

@@ -176,7 +176,7 @@
     .alert-time { color: var(--text2); font-size: 11px; margin-left: auto; }
 
     .alert-title { font-size: 13px; color: var(--text); }
-    .alert-body  { color: var(--text2); font-size: 11px; margin-top: 3px; }
+    .alert-body  { color: var(--text2); font-size: 11px; margin-top: 3px; white-space: pre-line; overflow-wrap: anywhere; }
     .alert-rule  { color: var(--text2); font-size: 10px; margin-top: 4px; font-style: italic; }
 
     /* Rules list */
@@ -329,7 +329,18 @@
     #logs-dialog::backdrop { background: rgba(0, 0, 0, 0.7); }
     .logs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .logs-bar strong { flex: 1 1 100%; color: var(--green); overflow-wrap: anywhere; }
-    .logs-bar label { flex: 1; color: var(--text2); font-size: 11px; }
+    .logs-bar label { color: var(--text2); font-size: 11px; }
+    .logs-bar select, .logs-bar input {
+      background: var(--bg3);
+      border: 1px solid var(--border);
+      color: var(--text);
+      color-scheme: dark;
+      font-family: var(--font);
+      font-size: 12px;
+      padding: 7px 8px;
+    }
+    #logs-custom:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; }
+    #logs-search { flex: 1 1 140px; min-width: 0; }
     #logs-output {
       flex: 1;
       overflow: auto;
@@ -427,6 +438,8 @@
       </select>
       <select id="filter-source" onchange="loadAlerts()">
         <option value="">All sources</option>
+        <option value="service">Services</option>
+        <option value="homelert">Restarts</option>
         <option value="github">GitHub</option>
         <option value="docker">Docker</option>
         <option value="kubernetes">Kubernetes</option>
@@ -459,8 +472,23 @@
   <dialog id="logs-dialog">
     <div class="logs-bar">
       <strong id="logs-title"></strong>
-      <label><input type="checkbox" id="logs-previous" onchange="loadLogs()" /> Before last crash</label>
+      <select id="logs-range" onchange="changeLogsRange()">
+        <option value="latest">Latest 200 lines</option>
+        <option value="15">Last 15 minutes</option>
+        <option value="60">Last hour</option>
+        <option value="360">Last 6 hours</option>
+        <option value="1440">Last 24 hours</option>
+        <option value="10080">Last 7 days</option>
+        <option value="custom">Between two times…</option>
+        <option value="previous">Before last crash</option>
+      </select>
+      <span id="logs-custom" hidden>
+        <label>From <input type="datetime-local" id="logs-from" onchange="loadLogs()" /></label>
+        <label>To <input type="datetime-local" id="logs-to" onchange="loadLogs()" /></label>
+      </span>
+      <input type="search" id="logs-search" placeholder="Search…" onchange="loadLogs()" />
       <button class="btn-restart" onclick="loadLogs()">↻ Refresh</button>
+      <button class="btn-restart" onclick="downloadLogs()">↓ Download</button>
       <button class="btn-restart" onclick="document.getElementById('logs-dialog').close()">✕ Close</button>
     </div>
     <pre id="logs-output"></pre>
@@ -524,7 +552,7 @@
 
   // ─── Utilities ─────────────────────────────────────────────────────────────
   function fmtTime(ts) {
-    return new Date(ts).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+    return new Date(ts).toLocaleString('sv-SE'); // local time as YYYY-MM-DD HH:MM:SS
   }
 
   function severityEmoji(s) {
@@ -641,36 +669,88 @@
   }
 
   let logsService;
+  let logsRequest = 0;
+
+  // Value for a datetime-local input, in local time
+  function toInputTime(date) {
+    return new Date(date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  }
 
   function openLogs(btn) {
     logsService = { ...btn.parentElement.dataset };
     document.getElementById('logs-title').textContent = `${logsService.name} (${logsService.ns})`;
-    document.getElementById('logs-previous').checked = false;
+    document.getElementById('logs-range').value = 'latest';
+    document.getElementById('logs-search').value = '';
+    document.getElementById('logs-custom').hidden = true;
     document.getElementById('logs-dialog').showModal();
     loadLogs();
   }
 
+  function changeLogsRange() {
+    const custom = document.getElementById('logs-range').value === 'custom';
+    document.getElementById('logs-custom').hidden = !custom;
+    if (custom) {
+      document.getElementById('logs-from').value = toInputTime(new Date(Date.now() - 3600000));
+      document.getElementById('logs-to').value = toInputTime(new Date());
+    }
+    loadLogs();
+  }
+
   async function loadLogs() {
-    const service = logsService;
-    const { kind, ns, name } = service;
-    const previous = document.getElementById('logs-previous').checked;
+    const { kind, ns, name } = logsService;
+    const range = document.getElementById('logs-range').value;
+    const search = document.getElementById('logs-search').value.trim();
     const output = document.getElementById('logs-output');
+    const params = new URLSearchParams();
+    const request = ++logsRequest;
     output.textContent = 'Loading...';
 
     let text;
     try {
-      const logs = await apiFetch(`/api/services/${kind}/${ns}/${name}/logs${previous ? '?previous=1' : ''}`);
-      text = logs.map(l =>
-        `=== ${l.pod} / ${l.container} ===\n${l.error ? 'Error: ' + l.error : l.log || '(no log output)'}`
-      ).join('\n\n') || (previous ? 'No crash logs: no container has restarted.' : 'No pods found.');
+      if (range === 'previous') params.set('previous', '1');
+      else if (range === 'custom') {
+        const from = new Date(document.getElementById('logs-from').value);
+        const to = new Date(document.getElementById('logs-to').value);
+        if (isNaN(from) || isNaN(to)) throw new Error('Choose both a start and an end time');
+        to.setSeconds(59, 999); // include the whole end minute
+        params.set('from', from.toISOString());
+        params.set('to', to.toISOString());
+      } else if (range !== 'latest') {
+        params.set('from', new Date(Date.now() - range * 60000).toISOString());
+      }
+      if (search) params.set('search', search);
+      text = formatLogs(await apiFetch(`/api/services/${kind}/${ns}/${name}/logs?${params}`), range, search);
     } catch (err) {
       text = 'Error: ' + err.message;
     }
 
-    // Ignore a slow answer for something no longer selected
-    if (service !== logsService || previous !== document.getElementById('logs-previous').checked) return;
+    if (request !== logsRequest) return; // a newer request has replaced this one
     output.textContent = text;
     output.scrollTop = output.scrollHeight;
+  }
+
+  function formatLogs(logs, range, search) {
+    if (!logs.length) {
+      if (range === 'latest') return 'No pods found.';
+      if (range === 'previous') return 'No crash logs: no container has restarted.';
+      return (search ? 'No matching log lines in this period.' : 'No log lines in this period.') +
+        '\n\nOnly the current pod\'s logs are available, plus the logs Homelert saved before a restart or during an outage.';
+    }
+    return logs.map(l => [
+      `=== ${l.pod} / ${l.container}${l.saved ? ' (saved)' : ''} ===`,
+      l.truncated ? '[Only the newest 5,000 lines are shown. Choose a shorter period or search.]' : null,
+      ...l.lines.map(line => line.t === null ? line.text : `${fmtTime(line.t)}  ${line.text}`),
+      l.error ? 'Error: ' + l.error : null,
+      !l.lines.length && !l.error ? (search ? '(no matching lines)' : '(no log output)') : null
+    ].filter(part => part !== null).join('\n')).join('\n\n');
+  }
+
+  function downloadLogs() {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([document.getElementById('logs-output').textContent], { type: 'text/plain' }));
+    link.download = `${logsService.name}-${fmtTime(Date.now()).replace(/[: ]/g, '-')}.log`;
+    link.click();
+    URL.revokeObjectURL(link.href);
   }
 
   // ─── Rules ─────────────────────────────────────────────────────────────────
@@ -798,7 +878,7 @@
 
   // ─── Clock ─────────────────────────────────────────────────────────────────
   function updateClock() {
-    document.getElementById('live-clock').textContent = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+    document.getElementById('live-clock').textContent = fmtTime(Date.now());
   }
   setInterval(updateClock, 1000);
   updateClock();

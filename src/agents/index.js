@@ -2,6 +2,7 @@ import db from '../db/index.js';
 import { normalizePayload } from '../routes/normalizer.js';
 import { evaluateRules } from '../rules/engine.js';
 import { k8sConfigured, k8sFetch } from '../k8s.js';
+import { startServicesAgent } from './services.js';
 
 const agentStatuses = {};
 
@@ -33,6 +34,7 @@ export function startAllAgents() {
   startDockerAgent(interval);
   startKubernetesAgent(interval);
   startUptimeAgent(interval);
+  startServicesAgent(interval, setStatus, ingestAgentEvent);
 }
 
 // ─── Proxmox Agent ─────────────────────────────────────────────────────────────
