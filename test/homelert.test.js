@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 process.env.DB_PATH = ':memory:';
 const { nextOutage } = await import('../src/agents/services.js');
-const { mergeLines } = await import('../src/workloads.js');
+const { mergeLines, toService } = await import('../src/workloads.js');
 const { alertTarget } = await import('../src/rules/engine.js');
 
 const MIN = 60000;
@@ -40,6 +40,19 @@ test('an outage during a silence window is announced afterwards if it continues'
 
 test('a recovery during a silence window is announced afterwards', () => {
   assert.deepEqual(simulate([down, down, down, upQuiet, upQuiet, upQuiet, up]), ['2:down', '6:recovered']);
+});
+
+test('a service that was just restarted is restarting, not down', () => {
+  const state = (secondsAgo, readyReplicas) => toService('deployments', {
+    metadata: { name: 'a', namespace: 'n', generation: 1 },
+    spec: { replicas: 1, template: { metadata: { annotations: {
+      'kubectl.kubernetes.io/restartedAt': new Date(Date.now() - secondsAgo * 1000).toISOString()
+    } } } },
+    status: { observedGeneration: 1, updatedReplicas: 1, replicas: 1, readyReplicas }
+  }).state;
+  assert.equal(state(30, 0), 'restarting');
+  assert.equal(state(30, 1), 'running');
+  assert.equal(state(300, 0), 'down');
 });
 
 test('saved and live log lines merge without duplicates, in time order', () => {

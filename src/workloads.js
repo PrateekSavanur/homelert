@@ -3,6 +3,9 @@ import { k8sFetch } from './k8s.js';
 
 export const KINDS = ['deployments', 'statefulsets'];
 
+// After a restart, "not ready" is expected for this long: apps may take 30 s to stop, then start
+const RESTART_GRACE_MS = 2 * 60 * 1000;
+
 const TAIL_LINES = 200;
 const SAVED_TAIL_LINES = 1000;
 const MAX_LINES = 5000;
@@ -17,7 +20,7 @@ export const excludedNamespaces = new Set(
     .split(',').map(s => s.trim()).filter(Boolean)
 );
 
-function toService(kind, { metadata, spec, status = {} }) {
+export function toService(kind, { metadata, spec, status = {} }) {
   const desired = spec.replicas ?? 1;
   const ready = status.readyReplicas || 0;
   const rollingOut =
@@ -27,9 +30,11 @@ function toService(kind, { metadata, spec, status = {} }) {
 
   const restartedAt = spec.template.metadata?.annotations?.['kubectl.kubernetes.io/restartedAt'];
 
+  const justRestarted = ready < desired && Date.now() - Date.parse(restartedAt) < RESTART_GRACE_MS;
+
   let state = 'running';
   if (desired === 0) state = 'stopped';
-  else if (rollingOut) state = 'restarting';
+  else if (rollingOut || justRestarted) state = 'restarting';
   else if (ready < desired) state = 'down';
 
   return {
@@ -39,6 +44,7 @@ function toService(kind, { metadata, spec, status = {} }) {
     desired,
     ready,
     state,
+    justRestarted,
     restartedAt: Number.isNaN(Date.parse(restartedAt)) ? null : restartedAt
   };
 }

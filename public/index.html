@@ -631,7 +631,7 @@
           </div>
           <div class="service-actions" data-kind="${escHtml(s.kind)}" data-ns="${escHtml(s.namespace)}" data-name="${escHtml(s.name)}">
             <button class="btn-restart" onclick="openLogs(this)">≡ Logs</button>
-            <button class="btn-restart" onclick="restartService(this)" ${s.state === 'stopped' ? 'disabled' : ''}>↻ Restart</button>
+            <button class="btn-restart" onclick="restartService(this)" ${s.state === 'stopped' || s.justRestarted ? 'disabled' : ''}>${s.justRestarted ? '… Restarting' : '↻ Restart'}</button>
           </div>
         </div>
       `).join('');
@@ -648,7 +648,7 @@
 
   async function restartService(btn) {
     const { kind, ns, name } = btn.parentElement.dataset;
-    if (!confirm(`Restart ${name} (${ns})? It may be unavailable for a moment.`)) return;
+    if (!confirm(`Restart ${name} (${ns})? It may be unavailable for up to a minute.`)) return;
 
     const message = document.getElementById('services-message');
     btn.disabled = true;
@@ -661,7 +661,7 @@
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || 'HTTP ' + res.status);
       }
-      message.textContent = `Restart of ${name} requested at ${new Date().toLocaleTimeString()}`;
+      message.textContent = `Restart of ${name} requested at ${new Date().toLocaleTimeString()}. This can take up to a minute.`;
     } catch (err) {
       message.textContent = `Could not restart ${name}: ${err.message}`;
     }
