@@ -1,0 +1,40 @@
+# Homelert may patch workloads only to restart them: everything in the spec except the pod
+# template's annotations must stay the same, and system namespaces are off limits.
+# Sync wave -1: in place before rbac.yaml grants the patch permission.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: homelert-restart-only
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["deployments", "statefulsets"]
+  matchConditions:
+    - name: from-homelert
+      expression: request.userInfo.username == 'system:serviceaccount:homelert:homelert'
+  validations:
+    - expression: >-
+        !(request.namespace in ['kube-system', 'metallb-system', 'cert-manager', 'traefik', 'argocd'])
+      message: Homelert may not restart workloads in system namespaces
+    - expression: object.spec.template.spec == oldObject.spec.template.spec
+      message: Homelert may only restart workloads, not change their pods
+    - expression: object.spec.template.metadata.labels == oldObject.spec.template.metadata.labels
+      message: Homelert may only restart workloads, not change their labels
+    - expression: object.spec.replicas == oldObject.spec.replicas
+      message: Homelert may only restart workloads, not scale them
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: homelert-restart-only
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  policyName: homelert-restart-only
+  validationActions: ["Deny"]

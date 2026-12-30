@@ -9,6 +9,7 @@ Self-hosted homelab notification center. Receives webhooks, polls infrastructure
 - **Rules engine** — YAML-configured rules with condition evaluation and deduplication windows
 - **Silence windows** — Suppress alerts during maintenance hours
 - **Telegram notifications** — Formatted alerts with severity emoji (❌ ⚠️ ℹ️)
+- **Service restarts and logs** — Restart any Kubernetes Deployment or StatefulSet, or read its latest logs, from the dashboard's Services tab
 - **Web dashboard** — Dark-theme UI with alert history, rules list, agent status, silence controls
 
 ## Quick Start
@@ -45,12 +46,14 @@ Dashboard available at: `http://localhost:3000`
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | Telegram bot token from @BotFather | Yes |
 | `TELEGRAM_CHAT_ID` | Telegram chat ID to send alerts to | Yes |
+| `DASHBOARD_PASSWORD` | Password for the dashboard and `/api`; without it they stay locked | Yes |
 | `PROXMOX_HOST` | Proxmox API URL (e.g. `https://pve.local:8006`) | No |
 | `PROXMOX_TOKEN` | Proxmox API token (`user@pam!tokenid=secret`) | No |
 | `K8S_KUBECONFIG_PATH` | Path to kubeconfig inside container | No |
 | `DOCKER_SOCKET_PATH` | Docker socket path (default `/var/run/docker.sock`) | No |
 | `POLL_INTERVAL_SECONDS` | How often agents poll (default `60`) | No |
 | `UPTIME_URLS` | Comma-separated URLs to HTTP-ping | No |
+| `RESTART_EXCLUDE_NAMESPACES` | Namespaces hidden from the Services tab (default `kube-system,metallb-system,cert-manager,traefik,argocd`) | No |
 | `PORT` | HTTP port (default `3000`) | No |
 | `DB_PATH` | SQLite file path (default `/data/homelert.db`) | No |
 | `RULES_PATH` | Path to rules.yaml (default `/config/rules.yaml`) | No |
@@ -126,6 +129,9 @@ Available fields depend on source:
 
 ## REST API
 
+`/api` needs a signed-in session (`POST /login` with `{password}` sets the cookie, valid for 90 days).
+`/webhook` and `/health` are open so other services can reach them.
+
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/alerts` | Alert history (`?severity=critical&source=docker&limit=50`) |
@@ -135,8 +141,23 @@ Available fields depend on source:
 | GET | `/api/silences` | Active silences |
 | POST | `/api/silences` | Add silence `{from_time, to_time, label}` |
 | DELETE | `/api/silences/:id` | Remove silence |
+| GET | `/api/services` | Deployments and StatefulSets with their state |
+| POST | `/api/services/:kind/:namespace/:name/restart` | Rollout restart (`kind`: `deployments` or `statefulsets`; needs header `X-Homelert: 1`) |
+| GET | `/api/services/:kind/:namespace/:name/logs` | Last 200 log lines per container (`?previous=1` for the run before the last crash) |
 | GET | `/api/stats` | Aggregate stats |
 | GET | `/health` | Health check |
+
+---
+
+## Service restarts and logs
+
+The Services tab does the same as `kubectl rollout restart`. Anyone who can
+sign in can restart services and read their logs, which may contain sensitive data: keep it on the LAN/VPN.
+
+Each restart sends a Telegram message, even during a silence window.
+
+`kubernetes/rbac.yaml` lets Homelert patch workloads, and `kubernetes/restart-policy.yaml` makes the API
+server reject any patch from it that changes more than pod template annotations (needs Kubernetes 1.30+).
 
 ---
 
@@ -166,11 +187,13 @@ environment:
 homelert/
 ├── src/
 │   ├── server.js           # Fastify server entry point
+│   ├── k8s.js              # Kubernetes API client
 │   ├── db/
 │   │   └── index.js        # SQLite schema + connection
 │   ├── routes/
 │   │   ├── webhook.js      # POST /webhook/:source
 │   │   ├── api.js          # REST API routes
+│   │   ├── services.js     # List and restart Kubernetes workloads
 │   │   └── normalizer.js   # Payload normalization per source
 │   ├── rules/
 │   │   └── engine.js       # Rule loading, evaluation, dedup

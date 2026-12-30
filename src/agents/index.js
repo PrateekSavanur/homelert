@@ -1,6 +1,7 @@
 import db from '../db/index.js';
 import { normalizePayload } from '../routes/normalizer.js';
 import { evaluateRules } from '../rules/engine.js';
+import { k8sConfigured, k8sFetch } from '../k8s.js';
 
 const agentStatuses = {};
 
@@ -127,47 +128,14 @@ function startDockerAgent(interval) {
 
 // ─── Kubernetes Agent ──────────────────────────────────────────────────────────
 async function runKubernetesAgent() {
-  const kubeconfigPath = process.env.K8S_KUBECONFIG_PATH;
-  const saTokenPath = '/var/run/secrets/kubernetes.io/serviceaccount/token';
-  const { readFileSync, existsSync } = await import('fs');
-  const inCluster = !kubeconfigPath && process.env.KUBERNETES_SERVICE_HOST && existsSync(saTokenPath);
-
-  if (!kubeconfigPath && !inCluster) {
+  if (!k8sConfigured()) {
     setStatus('kubernetes', 'disabled', 'K8S_KUBECONFIG_PATH not set');
     return;
   }
 
   try {
-    let cluster, user;
-    if (inCluster) {
-      // Running as a pod: use the mounted ServiceAccount token (re-read each run, it rotates).
-      // The cluster CA must be trusted via NODE_EXTRA_CA_CERTS.
-      cluster = { server: `https://${process.env.KUBERNETES_SERVICE_HOST}:${process.env.KUBERNETES_SERVICE_PORT || 443}` };
-      user = { token: readFileSync(saTokenPath, 'utf8').trim() };
-    } else {
-      const yaml = await import('js-yaml');
-      const kubeconfig = yaml.load(readFileSync(kubeconfigPath, 'utf8'));
-      cluster = kubeconfig.clusters?.[0]?.cluster;
-      user = kubeconfig.users?.[0]?.user;
-    }
-
-    if (!cluster?.server) throw new Error('Invalid kubeconfig: no server');
-
-    const headers = { 'Content-Type': 'application/json' };
-
-    // Build auth headers
-    if (user?.token) {
-      headers['Authorization'] = `Bearer ${user.token}`;
-    }
-
     // Fetch pod events for all namespaces
-    const eventsRes = await fetch(`${cluster.server}/api/v1/events?fieldSelector=type=Warning`, {
-      headers,
-      signal: AbortSignal.timeout(10000)
-    });
-
-    if (!eventsRes.ok) throw new Error(`K8s API HTTP ${eventsRes.status}`);
-    const eventsData = await eventsRes.json();
+    const eventsData = await k8sFetch('/api/v1/events?fieldSelector=type=Warning');
     const k8sEvents = eventsData.items || [];
 
     // Only process recent events (last 5 minutes)

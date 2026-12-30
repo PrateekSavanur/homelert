@@ -1,4 +1,4 @@
-# Secrets (Telegram / Proxmox) come from the homelert-secrets Secret,
+# Secrets (dashboard password / Telegram / Proxmox) come from the homelert-secrets Secret,
 # created by Ansible (homelab repo: roles/homelert) — not tracked in git.
 apiVersion: apps/v1
 kind: Deployment

@@ -26,3 +26,34 @@ subjects:
   - kind: ServiceAccount
     name: homelert
     namespace: homelert
+---
+# Lets the Services tab list and restart workloads and read their logs. "patch" alone would allow rewriting any
+# workload, so restart-policy.yaml limits it to restarts.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: homelert-restarter
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["get", "list", "patch"]
+  # Logs button
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: homelert-restarter
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: homelert-restarter
+subjects:
+  - kind: ServiceAccount
+    name: homelert
+    namespace: homelert

@@ -281,6 +281,73 @@
 
     .btn-primary:hover { opacity: 0.85; }
 
+    /* Services */
+    .service-list { display: flex; flex-direction: column; gap: 6px; }
+
+    .service-item {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .service-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .service-detail { color: var(--text2); font-size: 11px; margin-top: 3px; }
+
+    .btn-restart {
+      background: none;
+      border: 1px solid var(--green);
+      color: var(--green);
+      cursor: pointer;
+      font-family: var(--font);
+      font-size: 12px;
+      padding: 8px 12px;
+      white-space: nowrap;
+    }
+
+    .btn-restart:hover { background: var(--green); color: #000; }
+    .btn-restart:disabled { border-color: var(--border); color: var(--text2); background: none; cursor: default; }
+
+    .service-actions { display: flex; gap: 6px; }
+
+    #logs-dialog {
+      background: var(--bg2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      margin: auto;
+      width: min(1100px, 96vw);
+      height: 90vh;
+      max-width: none;
+      max-height: none;
+      padding: 14px;
+    }
+    #logs-dialog[open] { display: flex; flex-direction: column; gap: 10px; }
+    #logs-dialog::backdrop { background: rgba(0, 0, 0, 0.7); }
+    .logs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .logs-bar strong { flex: 1 1 100%; color: var(--green); overflow-wrap: anywhere; }
+    .logs-bar label { flex: 1; color: var(--text2); font-size: 11px; }
+    #logs-output {
+      flex: 1;
+      overflow: auto;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-family: var(--font);
+      font-size: 11px;
+      line-height: 1.5;
+      padding: 10px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    @media (max-width: 480px) {
+      .service-item { flex-wrap: wrap; }
+      .service-actions { width: 100%; }
+      .service-actions button { flex: 1; }
+      nav button { flex: 1; padding: 10px 4px; font-size: 11px; letter-spacing: 0; }
+    }
+
     /* Stats */
     .stats-grid {
       display: grid;
@@ -338,6 +405,7 @@
 
 <nav>
   <button class="active" onclick="switchTab('alerts', this)">Alerts</button>
+  <button onclick="switchTab('services', this)">Services</button>
   <button onclick="switchTab('rules', this)">Rules</button>
   <button onclick="switchTab('agents', this)">Agents</button>
   <button onclick="switchTab('silences', this)">Silences</button>
@@ -373,6 +441,28 @@
       <div class="empty">Loading...</div>
     </div>
   </section>
+
+  <!-- SERVICES TAB -->
+  <section id="tab-services">
+    <h2>Services</h2>
+    <div class="refresh-bar">
+      <button onclick="loadServices()">↻ Refresh</button>
+      <span id="services-message">"Running" means the pod is up. The app inside can still be stuck.</span>
+    </div>
+    <div class="service-list" id="services-list">
+      <div class="empty">Loading...</div>
+    </div>
+  </section>
+
+  <dialog id="logs-dialog">
+    <div class="logs-bar">
+      <strong id="logs-title"></strong>
+      <label><input type="checkbox" id="logs-previous" onchange="loadLogs()" /> Before last crash</label>
+      <button class="btn-restart" onclick="loadLogs()">↻ Refresh</button>
+      <button class="btn-restart" onclick="document.getElementById('logs-dialog').close()">✕ Close</button>
+    </div>
+    <pre id="logs-output"></pre>
+  </dialog>
 
   <!-- RULES TAB -->
   <section id="tab-rules">
@@ -416,6 +506,7 @@
   // ─── Tab navigation ────────────────────────────────────────────────────────
   const tabLoaders = {
     alerts: loadAlerts,
+    services: loadServices,
     rules: loadRules,
     agents: loadAgents,
     silences: loadSilences
@@ -448,6 +539,7 @@
 
   async function apiFetch(path) {
     const res = await fetch(path);
+    if (res.status === 401) location.replace('/login.html');
     if (!res.ok) throw new Error('HTTP ' + res.status);
     return res.json();
   }
@@ -485,6 +577,98 @@
     } catch (err) {
       list.innerHTML = `<div class="empty">Error: ${escHtml(err.message)}</div>`;
     }
+  }
+
+  // ─── Services ──────────────────────────────────────────────────────────────
+  const serviceDots = { running: 'dot-green', restarting: 'dot-yellow', down: 'dot-red', stopped: 'dot-gray' };
+  let servicesTimer;
+
+  async function loadServices() {
+    clearTimeout(servicesTimer);
+    const list = document.getElementById('services-list');
+    try {
+      const services = await apiFetch('/api/services');
+      if (!services.length) {
+        list.innerHTML = '<div class="empty">No services found.</div>';
+        return;
+      }
+      list.innerHTML = services.map(s => `
+        <div class="service-item">
+          <span class="status-dot ${serviceDots[s.state]}"></span>
+          <div class="service-info">
+            <div>${escHtml(s.name)} <span class="alert-source">${escHtml(s.namespace)}</span></div>
+            <div class="service-detail">${escHtml(s.state)} · ${s.ready}/${s.desired} ready${s.restartedAt ? ' · last restart ' + fmtTime(s.restartedAt) : ''}</div>
+          </div>
+          <div class="service-actions" data-kind="${escHtml(s.kind)}" data-ns="${escHtml(s.namespace)}" data-name="${escHtml(s.name)}">
+            <button class="btn-restart" onclick="openLogs(this)">≡ Logs</button>
+            <button class="btn-restart" onclick="restartService(this)" ${s.state === 'stopped' ? 'disabled' : ''}>↻ Restart</button>
+          </div>
+        </div>
+      `).join('');
+
+      // Keep following services that are restarting or down until they settle
+      const visible = document.getElementById('tab-services').classList.contains('active');
+      if (visible && services.some(s => s.state === 'restarting' || s.state === 'down')) {
+        servicesTimer = setTimeout(loadServices, 3000);
+      }
+    } catch (err) {
+      list.innerHTML = `<div class="empty">Error: ${escHtml(err.message)}</div>`;
+    }
+  }
+
+  async function restartService(btn) {
+    const { kind, ns, name } = btn.parentElement.dataset;
+    if (!confirm(`Restart ${name} (${ns})? It may be unavailable for a moment.`)) return;
+
+    const message = document.getElementById('services-message');
+    btn.disabled = true;
+    try {
+      const res = await fetch(`/api/services/${kind}/${ns}/${name}/restart`, {
+        method: 'POST',
+        headers: { 'X-Homelert': '1' }
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'HTTP ' + res.status);
+      }
+      message.textContent = `Restart of ${name} requested at ${new Date().toLocaleTimeString()}`;
+    } catch (err) {
+      message.textContent = `Could not restart ${name}: ${err.message}`;
+    }
+    loadServices();
+  }
+
+  let logsService;
+
+  function openLogs(btn) {
+    logsService = { ...btn.parentElement.dataset };
+    document.getElementById('logs-title').textContent = `${logsService.name} (${logsService.ns})`;
+    document.getElementById('logs-previous').checked = false;
+    document.getElementById('logs-dialog').showModal();
+    loadLogs();
+  }
+
+  async function loadLogs() {
+    const service = logsService;
+    const { kind, ns, name } = service;
+    const previous = document.getElementById('logs-previous').checked;
+    const output = document.getElementById('logs-output');
+    output.textContent = 'Loading...';
+
+    let text;
+    try {
+      const logs = await apiFetch(`/api/services/${kind}/${ns}/${name}/logs${previous ? '?previous=1' : ''}`);
+      text = logs.map(l =>
+        `=== ${l.pod} / ${l.container} ===\n${l.error ? 'Error: ' + l.error : l.log || '(no log output)'}`
+      ).join('\n\n') || (previous ? 'No crash logs: no container has restarted.' : 'No pods found.');
+    } catch (err) {
+      text = 'Error: ' + err.message;
+    }
+
+    // Ignore a slow answer for something no longer selected
+    if (service !== logsService || previous !== document.getElementById('logs-previous').checked) return;
+    output.textContent = text;
+    output.scrollTop = output.scrollHeight;
   }
 
   // ─── Rules ─────────────────────────────────────────────────────────────────
@@ -622,6 +806,7 @@
     const activeTab = document.querySelector('section.active');
     if (activeTab?.id === 'tab-alerts') loadAlerts();
     if (activeTab?.id === 'tab-agents') loadAgents();
+    if (activeTab?.id === 'tab-services') loadServices();
   }, 30000);
 
   // ─── Initial load ──────────────────────────────────────────────────────────

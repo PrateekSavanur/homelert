@@ -5,6 +5,8 @@ import { fileURLToPath } from 'url';
 import db from './db/index.js';
 import webhookRoutes from './routes/webhook.js';
 import apiRoutes from './routes/api.js';
+import serviceRoutes from './routes/services.js';
+import { registerAuth } from './auth.js';
 import { loadRules } from './rules/engine.js';
 import { startAllAgents } from './agents/index.js';
 
@@ -19,6 +21,9 @@ const fastify = Fastify({
   }
 });
 
+// Must come before the routes it protects
+registerAuth(fastify);
+
 // Serve static dashboard
 fastify.register(fastifyStatic, {
   root: path.join(__dirname, '..', 'public'),
@@ -28,6 +33,7 @@ fastify.register(fastifyStatic, {
 // Register routes
 fastify.register(webhookRoutes, { prefix: '/webhook' });
 fastify.register(apiRoutes, { prefix: '/api' });
+fastify.register(serviceRoutes, { prefix: '/api/services' });
 
 // Health check
 fastify.get('/health', async () => ({ status: 'ok', timestamp: Date.now() }));
